@@ -1535,10 +1535,12 @@ describe('loadCliConfig with allowed-mcp-server-names', () => {
     process.argv = ['node', 'script.js'];
     const argv = await parseArguments(createTestMergedSettings());
     const config = await loadCliConfig(baseSettings, 'test-session', argv);
-    // Built-in `context-bonsai` server is injected by the bonsai bootstrap;
-    // assert expected user-configured servers are present without enforcing
-    // strict equality on the whole map.
-    expect(config.getMcpServers()).toMatchObject(baseSettings.mcpServers);
+    // Built-in `context-bonsai` server is injected by the bonsai bootstrap.
+    // Filter it out and assert exact equality so extra accidental servers
+    // are still caught as regressions.
+    const actual = { ...(config.getMcpServers() ?? {}) };
+    delete actual['context-bonsai'];
+    expect(actual).toEqual(baseSettings.mcpServers);
   });
 
   it('should allow only the specified MCP server', async () => {
@@ -1712,9 +1714,12 @@ describe('loadCliConfig with admin.mcp.config', () => {
       },
     });
     const config = await loadCliConfig(settings, 'test-session', argv);
-    // Built-in `context-bonsai` server is injected by the bonsai bootstrap;
-    // assert local servers are present without strict equality.
-    expect(config.getMcpServers()).toMatchObject(localMcpServers);
+    // Built-in `context-bonsai` server is injected by the bonsai bootstrap.
+    // Filter it out and assert exact equality so extra accidental servers
+    // are still caught as regressions.
+    const actual = { ...(config.getMcpServers() ?? {}) };
+    delete actual['context-bonsai'];
+    expect(actual).toEqual(localMcpServers);
     expect(config.getMcpServerCommand()).toBe('npx -y @mcp/default-server');
   });
 
@@ -3752,9 +3757,10 @@ describe('loadCliConfig mcpEnabled', () => {
     expect(config.getMcpEnabled()).toBe(true);
     expect(config.getMcpServerCommand()).toBe('mcp-server');
     // Built-in `context-bonsai` server is injected by the bonsai bootstrap.
-    expect(config.getMcpServers()).toMatchObject({
-      serverA: { url: 'http://a' },
-    });
+    // Filter it out and assert exact equality.
+    const actual = { ...(config.getMcpServers() ?? {}) };
+    delete actual['context-bonsai'];
+    expect(actual).toEqual({ serverA: { url: 'http://a' } });
     expect(config.getAllowedMcpServers()).toEqual(['serverA']);
     expect(config.getBlockedMcpServers()).toEqual(['serverB']);
   });
@@ -3793,9 +3799,10 @@ describe('loadCliConfig mcpEnabled', () => {
     expect(config.getMcpEnabled()).toBe(true);
     expect(config.getMcpServerCommand()).toBe('mcp-server');
     // Built-in `context-bonsai` server is injected by the bonsai bootstrap.
-    expect(config.getMcpServers()).toMatchObject({
-      serverA: { url: 'http://a' },
-    });
+    // Filter it out and assert exact equality.
+    const actual = { ...(config.getMcpServers() ?? {}) };
+    delete actual['context-bonsai'];
+    expect(actual).toEqual({ serverA: { url: 'http://a' } });
     expect(config.getAllowedMcpServers()).toEqual(['serverA']);
     expect(config.getBlockedMcpServers()).toEqual(['serverB']);
   });
