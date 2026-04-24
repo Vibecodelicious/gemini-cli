@@ -173,6 +173,94 @@ describe('HookTranslator', () => {
     });
   });
 
+  describe('Structured-history seam (bonsai placeholder round-trip)', () => {
+    it('attaches a parsed placeholder envelope as opaque metadata on toHookLLMRequest', () => {
+      const placeholderText = [
+        '[PRUNED: msg-10 to msg-42]',
+        'Summary: Designed CSV parser.',
+        'Index: csv, parser, design',
+        'Reason: task completed',
+      ].join('\n');
+      const sdkRequest = {
+        model: 'gemini-1.5-flash',
+        contents: [
+          { role: 'user', parts: [{ text: placeholderText }] },
+          { role: 'user', parts: [{ text: 'plain follow-up turn' }] },
+        ],
+      } as unknown as GenerateContentParameters;
+
+      const hookRequest = translator.toHookLLMRequest(sdkRequest);
+
+      expect(hookRequest.messages).toHaveLength(2);
+      expect(hookRequest.messages[0]?.metadata?.['bonsaiPlaceholder']).toEqual({
+        kind: 'context-bonsai-placeholder',
+        anchorId: 'msg-10',
+        rangeEndId: 'msg-42',
+        summary: 'Designed CSV parser.',
+        indexTerms: ['csv', 'parser', 'design'],
+        reason: 'task completed',
+      });
+      expect(hookRequest.messages[1]?.metadata).toBeUndefined();
+    });
+
+    it('re-renders canonical placeholder text from metadata on fromHookLLMRequest', () => {
+      const hookRequest: LLMRequest = {
+        model: 'gemini-1.5-flash',
+        messages: [
+          {
+            role: 'user',
+            // `content` intentionally mangled to prove the envelope wins.
+            content: 'a hook corrupted the placeholder text',
+            metadata: {
+              bonsaiPlaceholder: {
+                kind: 'context-bonsai-placeholder',
+                anchorId: 'msg-10',
+                rangeEndId: 'msg-42',
+                summary: 'Designed CSV parser.',
+                indexTerms: ['csv', 'parser', 'design'],
+              },
+            },
+          },
+          { role: 'user', content: 'plain follow-up turn' },
+        ],
+      };
+
+      const sdkRequest = translator.fromHookLLMRequest(hookRequest);
+      const contents = sdkRequest.contents as Array<{
+        role: string;
+        parts: Array<{ text: string }>;
+      }>;
+      expect(contents[0]?.parts?.[0]?.text).toBe(
+        [
+          '[PRUNED: msg-10 to msg-42]',
+          'Summary: Designed CSV parser.',
+          'Index: csv, parser, design',
+        ].join('\n'),
+      );
+      expect(contents[1]?.parts?.[0]?.text).toBe('plain follow-up turn');
+    });
+
+    it('round-trips a placeholder unchanged through toHook + fromHook', () => {
+      const placeholderText = [
+        '[PRUNED: anchor-a to anchor-b]',
+        'Summary: Consolidated boot sequence.',
+        'Index: boot, init',
+      ].join('\n');
+      const sdkRequest = {
+        model: 'gemini-1.5-flash',
+        contents: [{ role: 'user', parts: [{ text: placeholderText }] }],
+      } as unknown as GenerateContentParameters;
+
+      const hookRequest = translator.toHookLLMRequest(sdkRequest);
+      const rebuilt = translator.fromHookLLMRequest(hookRequest, sdkRequest);
+      const contents = rebuilt.contents as Array<{
+        role: string;
+        parts: Array<{ text: string }>;
+      }>;
+      expect(contents[0]?.parts?.[0]?.text).toBe(placeholderText);
+    });
+  });
+
   describe('LLM Response Translation', () => {
     it('should convert SDK response to hook format', () => {
       const sdkResponse: GenerateContentResponse = {

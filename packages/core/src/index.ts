@@ -242,6 +242,7 @@ export * from './tools/web-search.js';
 export * from './tools/read-many-files.js';
 export * from './tools/mcp-client.js';
 export * from './tools/mcp-tool.js';
+export { CONTEXT_BONSAI_MCP_SERVER_NAME } from './tools/mcp-client-manager.js';
 export * from './tools/write-todos.js';
 export * from './tools/trackerTools.js';
 export * from './tools/activate-skill.js';

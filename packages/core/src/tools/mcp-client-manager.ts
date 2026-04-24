@@ -474,6 +474,13 @@ export class McpClientManager {
       return;
     }
     if (!this.cliConfig.isTrustedFolder()) {
+      if (name === CONTEXT_BONSAI_MCP_SERVER_NAME) {
+        coreEvents.emitConsoleLog(
+          'warn',
+          `Context Bonsai MCP server '${CONTEXT_BONSAI_MCP_SERVER_NAME}' was not started because the current folder is untrusted. ` +
+            'Prune/retrieve tools will be unavailable this session.',
+        );
+      }
       return;
     }
     if (finalConfig.extension && !finalConfig.extension.isActive) {
@@ -589,6 +596,19 @@ export class McpClientManager {
    */
   async startConfiguredMcpServers(): Promise<void> {
     if (!this.cliConfig.isTrustedFolder()) {
+      // The trusted-folder gate drops every configured MCP server, including
+      // the built-in Context Bonsai server. Warn explicitly when bonsai is
+      // present in the configuration so the fail-closed condition is visible
+      // (per gemini-cli-context-bonsai spec: if prune/retrieve transport is
+      // unavailable, the user should not silently lose bonsai).
+      const configured = this.cliConfig.getMcpServers();
+      if (configured && configured[CONTEXT_BONSAI_MCP_SERVER_NAME]) {
+        coreEvents.emitConsoleLog(
+          'warn',
+          `Context Bonsai MCP server '${CONTEXT_BONSAI_MCP_SERVER_NAME}' was not started because the current folder is untrusted. ` +
+            'Prune/retrieve tools will be unavailable this session.',
+        );
+      }
       return;
     }
 

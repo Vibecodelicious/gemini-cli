@@ -13,15 +13,36 @@ import type {
 } from '@google/genai';
 import { DEFAULT_GEMINI_FLASH_MODEL } from '../config/models.js';
 import { getResponseText } from '../utils/partUtils.js';
+import {
+  BONSAI_PLACEHOLDER_METADATA_KEY,
+  isStructuredBonsaiPlaceholder,
+  parseStructuredBonsaiPlaceholder,
+  renderStructuredBonsaiPlaceholder,
+} from './structuredHistory.js';
 
 /**
- * Decoupled LLM request format - stable across Gemini CLI versions
+ * Decoupled LLM request format - stable across Gemini CLI versions.
+ *
+ * The `messages[].metadata` field is a narrow structured-history seam: it is
+ * opaque from the translator's perspective and is preserved across the
+ * toHookLLMRequest / fromHookLLMRequest round-trip so runtime hooks can attach
+ * structured envelopes (e.g. a Context Bonsai placeholder) to a turn and have
+ * later hooks in the same request observe them. The translator itself does
+ * not interpret metadata; consumers must round-trip it explicitly.
  */
 export interface LLMRequest {
   model: string;
   messages: Array<{
     role: 'user' | 'model' | 'system';
     content: string | Array<{ type: string; [key: string]: unknown }>;
+    /**
+     * Optional opaque metadata that persists across the translator round-trip.
+     * Used by runtime hooks to carry structured envelopes (e.g. a Context
+     * Bonsai placeholder with kind `context-bonsai-placeholder`) that must
+     * survive being observed by multiple hooks in a single request. The core
+     * hook translator does not inspect this field; it only preserves it.
+     */
+    metadata?: Record<string, unknown>;
   }>;
   config?: {
     temperature?: number;
@@ -151,6 +172,27 @@ function extractGenerationConfig(request: GenerateContentParameters):
  */
 export class HookTranslatorGenAIv1 extends HookTranslator {
   /**
+   * Build an LLMRequest.messages[] entry from a role + text. If the text
+   * contains a canonical Context Bonsai placeholder block, attach the parsed
+   * envelope as opaque metadata so downstream hooks see the structured form
+   * without the translator having to understand bonsai semantics itself.
+   */
+  private buildHookMessage(
+    role: 'user' | 'model' | 'system',
+    text: string,
+  ): LLMRequest['messages'][number] {
+    const envelope = parseStructuredBonsaiPlaceholder(text);
+    if (envelope) {
+      return {
+        role,
+        content: text,
+        metadata: { [BONSAI_PLACEHOLDER_METADATA_KEY]: envelope },
+      };
+    }
+    return { role, content: text };
+  }
+
+  /**
    * Convert genai SDK GenerateContentParameters to stable LLMRequest
    *
    * Note: This implementation intentionally extracts only text content from parts.
@@ -170,10 +212,7 @@ export class HookTranslatorGenAIv1 extends HookTranslator {
 
       for (const content of contents) {
         if (typeof content === 'string') {
-          messages.push({
-            role: 'user',
-            content,
-          });
+          messages.push(this.buildHookMessage('user', content));
         } else if (isContentWithParts(content)) {
           const role =
             content.role === 'model'
@@ -194,10 +233,7 @@ export class HookTranslatorGenAIv1 extends HookTranslator {
 
           // Only add message if there's text content
           if (textContent) {
-            messages.push({
-              role,
-              content: textContent,
-            });
+            messages.push(this.buildHookMessage(role, textContent));
           }
         }
       }
@@ -229,18 +265,25 @@ export class HookTranslatorGenAIv1 extends HookTranslator {
     // If the hook returned a partial request without messages (e.g. only
     // overriding `model`), fall back to the base request's contents so the
     // conversation is preserved.
+    //
+    // Structured-history seam: if a message carries a recognized metadata
+    // envelope (e.g. the Context Bonsai placeholder), rebuild the outbound
+    // text from the envelope rather than trusting the possibly-mutated
+    // plain-text `content`. This guarantees the model sees the canonical
+    // placeholder form regardless of what intermediate hooks did to `content`.
     const contents = hookRequest.messages
-      ? hookRequest.messages.map((message) => ({
-          role: message.role === 'model' ? 'model' : message.role,
-          parts: [
-            {
-              text:
-                typeof message.content === 'string'
-                  ? message.content
-                  : String(message.content),
-            },
-          ],
-        }))
+      ? hookRequest.messages.map((message) => {
+          const envelope = message.metadata?.[BONSAI_PLACEHOLDER_METADATA_KEY];
+          const text = isStructuredBonsaiPlaceholder(envelope)
+            ? renderStructuredBonsaiPlaceholder(envelope)
+            : typeof message.content === 'string'
+              ? message.content
+              : String(message.content);
+          return {
+            role: message.role === 'model' ? 'model' : message.role,
+            parts: [{ text }],
+          };
+        })
       : (baseRequest?.contents ?? []);
 
     // Build the result with proper typing.
