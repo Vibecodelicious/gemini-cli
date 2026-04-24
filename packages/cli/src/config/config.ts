@@ -42,7 +42,6 @@ import {
   getAdminBlockedMcpServersMessage,
   getProjectRootForWorktree,
   isGeminiWorktree,
-  Storage,
   type WorktreeSettings,
   type HookDefinition,
   type HookEventName,
@@ -878,28 +877,10 @@ export async function loadCliConfig(
     }
   }
 
-  // Inject the built-in Context Bonsai MCP server. Runs after admin allowlist
-  // filtering so the built-in server always lands in the effective config.
-  // The allowlist carve-out for the server *name* happens in
-  // mcp-client-manager.ts so blockedMcpServers still wins deterministically.
-  if (mcpEnabled) {
-    try {
-      const bonsaiStorage = new Storage(cwd, sessionId);
-      await bonsaiStorage.initialize();
-      mcpServers = injectBonsaiMcpServer(mcpServers ?? {}, {
-        baseDir: bonsaiStorage.getProjectTempDir(),
-        sessionId,
-      });
-    } catch (err) {
-      // Fail closed on the bonsai bootstrap, but never block the whole CLI.
-      coreEvents.emitConsoleLog(
-        'warn',
-        `context-bonsai MCP bootstrap skipped: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-    }
-  }
+  // Context Bonsai MCP bootstrap is injected AFTER `new Config(...)` below,
+  // so it reuses the Config's own Storage instance (single initialize cycle)
+  // rather than constructing a throwaway Storage here. See the call to
+  // `injectBonsaiMcpServer` after the `new Config(...)` return.
 
   let clientName: string | undefined = undefined;
   if (isAcpMode) {
@@ -922,7 +903,7 @@ export async function loadCliConfig(
     enabled: useContextManagement || useGeneralistProfile,
   };
 
-  return new Config({
+  const config = new Config({
     acpMode: isAcpMode,
     clientName,
     sessionId,
@@ -1081,6 +1062,35 @@ export async function loadCliConfig(
     },
     enableConseca: settings.security?.enableConseca,
   });
+
+  // Inject the built-in Context Bonsai MCP server after Config construction so
+  // we reuse the Config's Storage instance rather than creating a throwaway.
+  // Runs after admin allowlist filtering so the built-in server always lands
+  // in the effective config. The allowlist carve-out for the server *name*
+  // happens in mcp-client-manager.ts so blockedMcpServers still wins
+  // deterministically. `config.initialize()` is called by the caller later;
+  // storage.initialize() here is idempotent (cached via initPromise) and the
+  // bonsai entry must be in place before `startConfiguredMcpServers` runs.
+  if (mcpEnabled) {
+    try {
+      await config.storage.initialize();
+      const injected = injectBonsaiMcpServer(config.getMcpServers() ?? {}, {
+        baseDir: config.storage.getProjectTempDir(),
+        sessionId,
+      });
+      config.setMcpServers(injected);
+    } catch (err) {
+      // Fail closed on the bonsai bootstrap, but never block the whole CLI.
+      coreEvents.emitConsoleLog(
+        'warn',
+        `context-bonsai MCP bootstrap skipped: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  return config;
 }
 
 function mergeExcludeTools(
