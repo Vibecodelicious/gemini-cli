@@ -20,3 +20,11 @@ export type { HookRegistryEntry } from './hookRegistry.js';
 export { ConfigSource } from './types.js';
 export type { AggregatedHookResult } from './hookAggregator.js';
 export type { HookEventContext } from './hookPlanner.js';
+
+// Structured-history seam: allow CLI-side runtime hooks (e.g. context-bonsai)
+// to type their llm_request inputs against the stable translator shape.
+export type {
+  LLMRequest,
+  LLMResponse,
+  HookToolConfig,
+} from './hookTranslator.js';

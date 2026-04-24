@@ -94,6 +94,7 @@ import {
   type InjectionSource,
 } from '@google/gemini-cli-core';
 import { validateAuthMethod } from '../config/auth.js';
+import { registerBonsaiHooksWithConfig } from '../utils/contextBonsaiBootstrap.js';
 import process from 'node:process';
 import { useHistory } from './hooks/useHistoryManager.js';
 import { useMemoryMonitor } from './hooks/useMemoryMonitor.js';
@@ -483,6 +484,7 @@ export const AppContainer = (props: AppContainerProps) => {
       if (!config.isInitialized()) {
         await config.initialize();
       }
+      registerBonsaiHooksWithConfig(config);
       setConfigInitialized(true);
       startupProfiler.flush(config);
 

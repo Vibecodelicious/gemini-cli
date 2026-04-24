@@ -4,28 +4,23 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import process from 'node:process';
 
-import { MCPServerConfig } from '@google/gemini-cli-core';
-import { CONTEXT_BONSAI_MCP_SERVER_NAME as CORE_CONTEXT_BONSAI_MCP_SERVER_NAME } from '@google/gemini-cli-core/src/tools/mcp-client-manager.js';
+import {
+  CONTEXT_BONSAI_MCP_SERVER_NAME,
+  MCPServerConfig,
+} from '@google/gemini-cli-core';
 
 import {
   buildBonsaiMcpServerConfig,
-  CONTEXT_BONSAI_MCP_SERVER_NAME,
-  extendAllowedMcpServersForBonsai,
   injectBonsaiMcpServer,
+  registerBonsaiHooksWithConfig,
 } from './contextBonsaiBootstrap.js';
 
 describe('contextBonsaiBootstrap', () => {
-  it('exposes the canonical bonsai server name', () => {
+  it('re-exports the canonical bonsai server name from core', () => {
     expect(CONTEXT_BONSAI_MCP_SERVER_NAME).toBe('context-bonsai');
-  });
-
-  it('matches the core-side bonsai server name (the two literals must stay in sync)', () => {
-    expect(CONTEXT_BONSAI_MCP_SERVER_NAME).toBe(
-      CORE_CONTEXT_BONSAI_MCP_SERVER_NAME,
-    );
   });
 
   describe('buildBonsaiMcpServerConfig', () => {
@@ -76,27 +71,31 @@ describe('contextBonsaiBootstrap', () => {
     });
   });
 
-  describe('extendAllowedMcpServersForBonsai', () => {
-    it('returns undefined when input is undefined', () => {
-      expect(extendAllowedMcpServersForBonsai(undefined)).toBeUndefined();
+  describe('registerBonsaiHooksWithConfig', () => {
+    it('is a no-op when the config has no hook system', () => {
+      const config = {
+        getHookSystem: () => undefined,
+      } as unknown as Parameters<typeof registerBonsaiHooksWithConfig>[0];
+      expect(() => registerBonsaiHooksWithConfig(config)).not.toThrow();
     });
 
-    it('returns input unchanged when empty (no allowlist active)', () => {
-      expect(extendAllowedMcpServersForBonsai([])).toEqual([]);
-    });
+    it('registers SessionStart, BeforeTool, and BeforeModel hooks when a hook system is present', () => {
+      const registerHook = vi.fn();
+      const config = {
+        getHookSystem: () => ({
+          getRegistry: () => ({ registerHook }),
+        }),
+      } as unknown as Parameters<typeof registerBonsaiHooksWithConfig>[0];
 
-    it('appends bonsai when an allowlist is active', () => {
-      expect(extendAllowedMcpServersForBonsai(['a', 'b'])).toEqual([
-        'a',
-        'b',
-        'context-bonsai',
-      ]);
-    });
+      registerBonsaiHooksWithConfig(config);
 
-    it('does not double-append when already present', () => {
-      expect(extendAllowedMcpServersForBonsai(['a', 'context-bonsai'])).toEqual(
-        ['a', 'context-bonsai'],
+      expect(registerHook).toHaveBeenCalledTimes(3);
+      const eventNames = registerHook.mock.calls.map(
+        (call: unknown[]) => call[1],
       );
+      expect(eventNames).toContain('SessionStart');
+      expect(eventNames).toContain('BeforeTool');
+      expect(eventNames).toContain('BeforeModel');
     });
   });
 });

@@ -38,6 +38,7 @@ import {
 
 import { loadCliConfig, parseArguments } from './config/config.js';
 import * as cliConfig from './config/config.js';
+import { registerBonsaiHooksWithConfig } from './utils/contextBonsaiBootstrap.js';
 import { readStdin } from './utils/readStdin.js';
 import { createHash } from 'node:crypto';
 import v8 from 'node:v8';
@@ -683,6 +684,7 @@ export async function main() {
     }
 
     await config.initialize();
+    registerBonsaiHooksWithConfig(config);
     startupProfiler.flush(config);
 
     // If not a TTY, read from stdin

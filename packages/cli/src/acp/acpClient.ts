@@ -74,6 +74,7 @@ import { z } from 'zod';
 
 import { randomUUID } from 'node:crypto';
 import { loadCliConfig, type CliArgs } from '../config/config.js';
+import { registerBonsaiHooksWithConfig } from '../utils/contextBonsaiBootstrap.js';
 import { runExitCleanup } from '../utils/cleanup.js';
 import { SessionSelector } from '../utils/sessionUtils.js';
 import { startAutoMemoryIfEnabled } from '../utils/autoMemory.js';
@@ -324,6 +325,7 @@ export class GeminiAgent {
     }
 
     await config.initialize();
+    registerBonsaiHooksWithConfig(config);
     startupProfiler.flush(config);
     startAutoMemoryIfEnabled(config);
 
@@ -466,6 +468,7 @@ export class GeminiAgent {
     // 4. Now that we are authenticated, it is safe to initialize the config
     // which starts the MCP servers and other heavy resources.
     await config.initialize();
+    registerBonsaiHooksWithConfig(config);
     startupProfiler.flush(config);
     startAutoMemoryIfEnabled(config);
 
