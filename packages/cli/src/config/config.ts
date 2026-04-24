@@ -42,6 +42,7 @@ import {
   getAdminBlockedMcpServersMessage,
   getProjectRootForWorktree,
   isGeminiWorktree,
+  Storage,
   type WorktreeSettings,
   type HookDefinition,
   type HookEventName,
@@ -49,6 +50,7 @@ import {
   detectIdeFromEnv,
   generalistProfile,
 } from '@google/gemini-cli-core';
+import { injectBonsaiMcpServer } from '../utils/contextBonsaiBootstrap.js';
 import {
   type Settings,
   type MergedSettings,
@@ -873,6 +875,29 @@ export async function loadCliConfig(
           `Admin-required MCP servers injected: ${requiredResult.requiredServerNames.join(', ')}`,
         );
       }
+    }
+  }
+
+  // Inject the built-in Context Bonsai MCP server. Runs after admin allowlist
+  // filtering so the built-in server always lands in the effective config.
+  // The allowlist carve-out for the server *name* happens in
+  // mcp-client-manager.ts so blockedMcpServers still wins deterministically.
+  if (mcpEnabled) {
+    try {
+      const bonsaiStorage = new Storage(cwd, sessionId);
+      await bonsaiStorage.initialize();
+      mcpServers = injectBonsaiMcpServer(mcpServers ?? {}, {
+        baseDir: bonsaiStorage.getProjectTempDir(),
+        sessionId,
+      });
+    } catch (err) {
+      // Fail closed on the bonsai bootstrap, but never block the whole CLI.
+      coreEvents.emitConsoleLog(
+        'warn',
+        `context-bonsai MCP bootstrap skipped: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
     }
   }
 

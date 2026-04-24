@@ -243,6 +243,28 @@ describe('McpClientManager', () => {
     expect(mockedMcpClient.discoverInto).toHaveBeenCalledOnce();
   });
 
+  it('should bypass allowlist for context-bonsai server', async () => {
+    mockConfig.getMcpServers.mockReturnValue({
+      'context-bonsai': { command: 'node' },
+      'another-server': { command: 'node' },
+    });
+    // allowlist does not include context-bonsai; it should still start.
+    mockConfig.getAllowedMcpServers.mockReturnValue(['another-server']);
+    const manager = setupManager(new McpClientManager('0.0.1', mockConfig));
+    await manager.startConfiguredMcpServers();
+    expect(mockedMcpClient.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it('should still honor blocklist even for context-bonsai server', async () => {
+    mockConfig.getMcpServers.mockReturnValue({
+      'context-bonsai': { command: 'node' },
+    });
+    mockConfig.getBlockedMcpServers.mockReturnValue(['context-bonsai']);
+    const manager = setupManager(new McpClientManager('0.0.1', mockConfig));
+    await manager.startConfiguredMcpServers();
+    expect(mockedMcpClient.connect).not.toHaveBeenCalled();
+  });
+
   it('should start servers from extensions', async () => {
     const manager = setupManager(new McpClientManager('0.0.1', mockConfig));
     await manager.startExtension({

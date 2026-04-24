@@ -30,6 +30,15 @@ import type {
 } from '../resources/resource-registry.js';
 
 /**
+ * Canonical name of the built-in Context Bonsai MCP server.
+ *
+ * Duplicated here (and in `packages/cli/src/utils/contextBonsaiBootstrap.ts`)
+ * on purpose: the core package must not depend on the CLI package. Both sites
+ * must use the same literal, and a test in the CLI package asserts equality.
+ */
+export const CONTEXT_BONSAI_MCP_SERVER_NAME = 'context-bonsai';
+
+/**
  * Manages the lifecycle of multiple MCP clients, including local child processes.
  * This class is responsible for starting, stopping, and discovering tools from
  * a collection of MCP servers defined in the configuration.
@@ -255,13 +264,20 @@ export class McpClientManager {
   /**
    * Check if server is blocked by admin settings (allowlist/excludelist).
    * Returns true if blocked, false if allowed.
+   *
+   * Context Bonsai carve-out: the built-in `context-bonsai` server survives
+   * `allowedMcpServers` filtering so the bundled bonsai tools remain available
+   * regardless of the admin allowlist. `blockedMcpServers` still wins: if an
+   * operator explicitly blocks `context-bonsai`, it is blocked.
    */
   private isBlockedBySettings(name: string): boolean {
+    const isBonsai = name === CONTEXT_BONSAI_MCP_SERVER_NAME;
     const allowedNames = this.cliConfig.getAllowedMcpServers();
     if (
       allowedNames &&
       allowedNames.length > 0 &&
-      !allowedNames.includes(name)
+      !allowedNames.includes(name) &&
+      !isBonsai
     ) {
       return true;
     }
