@@ -32,6 +32,7 @@ import {
   applyBonsaiBeforeModel,
   getMcpServerPath,
   resolveBoundary,
+  stableSerialize,
   type BonsaiRequestContext,
   type BonsaiTurn,
   type TranscriptMessage,
@@ -473,23 +474,124 @@ function isBonsaiPlaceholderEnvelope(
   return true;
 }
 
-function snapshotTranscriptForResolution(
+/**
+ * Build the side-repo `TranscriptMessage[]` view of the live conversation
+ * used by the prune-pattern resolver. Per the cross-agent spec's Pattern
+ * Matching Contract, `searchText` MUST surface tool-call name, args, and
+ * result/output for every searchable message. This is the single producer
+ * the BeforeTool prune resolver consumes; if a tool call's data is not in
+ * `searchText`, no pattern can ever match it.
+ *
+ * Exported (instead of being purely internal) so the test slice can assert
+ * the full extraction chain reaches the search text. The MCP server is
+ * still the only runtime caller in the agent.
+ */
+export function snapshotTranscriptForResolution(
   config: Config,
 ): TranscriptMessage[] | undefined {
   const chat = safeGetChatRecordingService(config);
   const conversation = chat?.getConversation();
   if (!conversation || conversation.messages.length === 0) return undefined;
-  return conversation.messages.map((m) => ({
-    id: m.id,
-    role: m.type === 'gemini' ? 'assistant' : 'user',
-    searchText: flattenMessageText(m.content),
-  }));
+  return conversation.messages.map((m) =>
+    buildTranscriptMessageForResolution(m),
+  );
 }
 
+/**
+ * Pure helper that converts one `ChatRecordingMessageLike` into a
+ * `TranscriptMessage`. Extracted so tests can drive it directly without
+ * needing to construct a full `Config` + `ChatRecordingService` graph.
+ */
+export function buildTranscriptMessageForResolution(
+  m: ChatRecordingMessageLike,
+): TranscriptMessage {
+  const segments: string[] = [];
+
+  const contentText = flattenPartListForSearch(m.content);
+  if (contentText.length > 0) segments.push(contentText);
+
+  if (m.type === 'gemini') {
+    for (const tc of m.toolCalls ?? []) {
+      const resultText = flattenPartListForSearch(tc.result);
+      segments.push(
+        `tool:${tc.name}\nargs:${stableSerialize(tc.args)}\nresult:${resultText}`,
+      );
+    }
+  }
+
+  return {
+    id: m.id,
+    role: m.type === 'gemini' ? 'assistant' : 'user',
+    searchText: segments.join('\n'),
+  };
+}
+
+/**
+ * Defensive walker over `PartListUnion`-shaped values that produces the
+ * search text for one part list. Per the cross-agent spec, this surfaces:
+ *   - plain text (string or `{ text }` parts);
+ *   - tool calls (`{ functionCall: { name, args } }`) — `name` plus stable
+ *     JSON of args;
+ *   - tool responses (`{ functionResponse: { name, response } }`) — `name`
+ *     plus stable JSON of the response body.
+ *
+ * Other object shapes (e.g. `inlineData`) return empty string deliberately.
+ * Recursing into arbitrary fields would dump base64 blobs and other
+ * non-textual payloads into pattern-matching corpus, which is both noisy
+ * and a leak vector. New `Part` variants that need to be searchable must
+ * be added here explicitly.
+ *
+ * Exported for test access.
+ */
+export function flattenPartListForSearch(parts: unknown): string {
+  if (parts === null || parts === undefined) return '';
+  if (typeof parts === 'string') return parts;
+
+  if (Array.isArray(parts)) {
+    return parts
+      .map((p) => flattenPartListForSearch(p))
+      .filter((s) => s.length > 0)
+      .join('\n');
+  }
+
+  if (typeof parts === 'object') {
+    const o = parts as {
+      text?: unknown;
+      functionCall?: unknown;
+      functionResponse?: unknown;
+    };
+
+    if (typeof o.text === 'string') return o.text;
+
+    if (o.functionCall && typeof o.functionCall === 'object') {
+      const fc = o.functionCall as { name?: unknown; args?: unknown };
+      const name = typeof fc.name === 'string' ? fc.name : '';
+      return `tool:${name}\nargs:${stableSerialize(fc.args)}`;
+    }
+
+    if (o.functionResponse && typeof o.functionResponse === 'object') {
+      const fr = o.functionResponse as {
+        name?: unknown;
+        response?: unknown;
+      };
+      const name = typeof fr.name === 'string' ? fr.name : '';
+      return `tool-response:${name}\n${stableSerialize(fr.response)}`;
+    }
+  }
+
+  return '';
+}
+
+interface ChatRecordingToolCallLike {
+  name: string;
+  args: Record<string, unknown>;
+  result?: unknown;
+}
 interface ChatRecordingMessageLike {
   id: string;
   type: string;
   content: unknown;
+  toolCalls?: ChatRecordingToolCallLike[];
 }
 interface ChatConversationLike {
   messages: ChatRecordingMessageLike[];
@@ -516,22 +618,6 @@ function safeGetChatRecordingService(
   } catch {
     return undefined;
   }
-}
-
-function flattenMessageText(content: unknown): string {
-  if (content === undefined || content === null) return '';
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((c) => flattenMessageText(c))
-      .filter((s) => s.length > 0)
-      .join('\n');
-  }
-  if (typeof content === 'object') {
-    const o = content as { text?: unknown };
-    if (typeof o.text === 'string') return o.text;
-  }
-  return '';
 }
 
 function readTokenGaugeInputs(config: Config): {

@@ -14,6 +14,8 @@ import {
 
 import {
   buildBonsaiMcpServerConfig,
+  buildTranscriptMessageForResolution,
+  flattenPartListForSearch,
   injectBonsaiMcpServer,
   registerBonsaiHooksWithConfig,
 } from './contextBonsaiBootstrap.js';
@@ -68,6 +70,134 @@ describe('contextBonsaiBootstrap', () => {
         { baseDir: '/tmp/foo', sessionId: 's-1' },
       );
       expect(next['context-bonsai']).toBe(userSupplied);
+    });
+  });
+
+  describe('buildTranscriptMessageForResolution', () => {
+    it('surfaces gemini message tool-call name, args, and result content in searchText', () => {
+      const out = buildTranscriptMessageForResolution({
+        id: 'm1',
+        type: 'gemini',
+        content: [],
+        toolCalls: [
+          {
+            name: 'read_file',
+            args: { absolute_path: '/x' },
+            result: [{ text: 'content' }],
+          },
+        ],
+      });
+      expect(out.role).toBe('assistant');
+      expect(out.searchText).toContain('tool:read_file');
+      expect(out.searchText).toContain('"absolute_path":"/x"');
+      expect(out.searchText).toContain('content');
+    });
+
+    it('surfaces MCP-prefixed tool names verbatim so they can be pattern-matched', () => {
+      const out = buildTranscriptMessageForResolution({
+        id: 'm2',
+        type: 'gemini',
+        content: [],
+        toolCalls: [
+          {
+            name: 'mcp_context-bonsai_context-bonsai-prune',
+            args: { from_pattern: 'a', to_pattern: 'b' },
+          },
+        ],
+      });
+      expect(out.searchText).toContain(
+        'mcp_context-bonsai_context-bonsai-prune',
+      );
+    });
+
+    it('surfaces user functionResponse parts so error bodies are searchable', () => {
+      const out = buildTranscriptMessageForResolution({
+        id: 'm3',
+        type: 'user',
+        content: [
+          {
+            functionResponse: {
+              name: 'context-bonsai-prune',
+              response: { output: 'err: bad pattern' },
+            },
+          },
+        ],
+      });
+      expect(out.role).toBe('user');
+      expect(out.searchText).toContain('bad pattern');
+      expect(out.searchText).toContain('tool-response:context-bonsai-prune');
+    });
+
+    it('does not crash when result is null or undefined and emits an empty result segment', () => {
+      const baseTc = {
+        name: 'noop',
+        args: { k: 1 },
+      };
+      const withNull = buildTranscriptMessageForResolution({
+        id: 'mNull',
+        type: 'gemini',
+        content: [],
+        toolCalls: [{ ...baseTc, result: null }],
+      });
+      const withUndef = buildTranscriptMessageForResolution({
+        id: 'mUndef',
+        type: 'gemini',
+        content: [],
+        toolCalls: [{ ...baseTc }],
+      });
+      expect(withNull.searchText).toContain('tool:noop');
+      expect(withNull.searchText).toMatch(/result:\s*$/m);
+      expect(withUndef.searchText).toContain('tool:noop');
+      expect(withUndef.searchText).toMatch(/result:\s*$/m);
+    });
+
+    it('produces identical searchText regardless of args key order (stable serialization)', () => {
+      const a = buildTranscriptMessageForResolution({
+        id: 'a',
+        type: 'gemini',
+        content: [],
+        toolCalls: [
+          {
+            name: 'edit',
+            args: { file: 'x', mode: 'w', count: 3 },
+          },
+        ],
+      });
+      const b = buildTranscriptMessageForResolution({
+        id: 'a',
+        type: 'gemini',
+        content: [],
+        toolCalls: [
+          {
+            name: 'edit',
+            args: { count: 3, mode: 'w', file: 'x' },
+          },
+        ],
+      });
+      expect(a.searchText).toBe(b.searchText);
+    });
+  });
+
+  describe('flattenPartListForSearch', () => {
+    it('returns empty string for null and undefined', () => {
+      expect(flattenPartListForSearch(null)).toBe('');
+      expect(flattenPartListForSearch(undefined)).toBe('');
+    });
+
+    it('returns string inputs as-is', () => {
+      expect(flattenPartListForSearch('hello')).toBe('hello');
+    });
+
+    it('joins array entries with newlines and skips empty segments', () => {
+      expect(flattenPartListForSearch([{ text: 'a' }, {}, { text: 'b' }])).toBe(
+        'a\nb',
+      );
+    });
+
+    it('returns empty string for unknown object shapes (no recursion into arbitrary fields)', () => {
+      expect(
+        flattenPartListForSearch({ inlineData: { mimeType: 'image/png' } }),
+      ).toBe('');
     });
   });
 
