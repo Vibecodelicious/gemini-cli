@@ -31,6 +31,7 @@ import {
   BONSAI_TOOLS,
   applyBonsaiBeforeModel,
   getMcpServerPath,
+  isPruneToolWrapperRecord,
   resolveBoundary,
   stableSerialize,
   type BonsaiRequestContext,
@@ -523,6 +524,7 @@ export function buildTranscriptMessageForResolution(
     id: m.id,
     role: m.type === 'gemini' ? 'assistant' : 'user',
     searchText: segments.join('\n'),
+    isPruneWrapper: isPruneToolWrapperRecord(m),
   };
 }
 

@@ -151,6 +151,36 @@ describe('contextBonsaiBootstrap', () => {
       expect(withUndef.searchText).toMatch(/result:\s*$/m);
     });
 
+    it('flags a gemini message containing a prune-tool wrapper call with isPruneWrapper: true', () => {
+      const out = buildTranscriptMessageForResolution({
+        id: 'mWrap',
+        type: 'gemini',
+        content: [],
+        toolCalls: [
+          {
+            name: 'mcp_context-bonsai_context-bonsai-prune',
+            args: { from_pattern: 'a', to_pattern: 'b' },
+          },
+        ],
+      });
+      expect(out.isPruneWrapper).toBe(true);
+    });
+
+    it('does not flag non-prune tool calls as wrappers', () => {
+      const out = buildTranscriptMessageForResolution({
+        id: 'mNoWrap',
+        type: 'gemini',
+        content: [],
+        toolCalls: [
+          {
+            name: 'read_file',
+            args: { absolute_path: '/x' },
+          },
+        ],
+      });
+      expect(out.isPruneWrapper).toBe(false);
+    });
+
     it('produces identical searchText regardless of args key order (stable serialization)', () => {
       const a = buildTranscriptMessageForResolution({
         id: 'a',
